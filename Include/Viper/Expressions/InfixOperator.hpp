@@ -1,6 +1,7 @@
 #ifndef VIPER_INFIX_OPERATOR_HPP
 #define VIPER_INFIX_OPERATOR_HPP
 #include <stdexcept>
+#include <vector>
 #include "Viper/Expressions/Expression.hpp"
 #include "Viper/Expressions/LiteralExpression.hpp"
 
@@ -508,11 +509,50 @@ namespace Viper {
       literal(left), std::move(right)));
   }
 
-  inline InfixOperator::InfixOperator(Type t, Expression left,
-      Expression right)
-      : m_type(t),
-        m_left(std::move(left)),
-        m_right(std::move(right)) {}
+  namespace Details {
+    inline Expression combine_predicates(
+        InfixOperator::Type type, std::vector<Expression>& predicates) {
+      if(predicates.empty()) {
+        return literal(type == InfixOperator::Type::AND);
+      }
+      auto size = predicates.size();
+      while(size > 1) {
+        auto pairs = size / 2;
+        for(auto i = std::size_t(0); i < pairs; ++i) {
+          predicates[i] = Expression(std::make_shared<InfixOperator>(type,
+            std::move(predicates[2 * i]), std::move(predicates[2 * i + 1])));
+        }
+        if(size % 2 != 0) {
+          predicates[pairs] = std::move(predicates[size - 1]);
+        }
+        size = pairs + size % 2;
+      }
+      return std::move(predicates.front());
+    }
+  }
+
+  /**
+   * Combines predicates with logical AND.
+   * @param predicates The predicates to combine, in operand order.
+   * @return A balanced conjunction, or true if the sequence is empty.
+   */
+  inline Expression conjunction(std::vector<Expression> predicates) {
+    return Details::combine_predicates(InfixOperator::Type::AND, predicates);
+  }
+
+  /**
+   * Combines predicates with logical OR.
+   * @param predicates The predicates to combine, in operand order.
+   * @return A balanced disjunction, or false if the sequence is empty.
+   */
+  inline Expression disjunction(std::vector<Expression> predicates) {
+    return Details::combine_predicates(InfixOperator::Type::OR, predicates);
+  }
+
+  inline InfixOperator::InfixOperator(Type t, Expression left, Expression right)
+    : m_type(t),
+      m_left(std::move(left)),
+      m_right(std::move(right)) {}
 
   inline InfixOperator::Type InfixOperator::get_type() const {
     return m_type;
