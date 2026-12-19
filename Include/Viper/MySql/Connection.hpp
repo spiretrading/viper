@@ -175,10 +175,10 @@ namespace Viper::MySql {
   }
 
   inline bool Connection::has_table(std::string_view name) {
-    auto escaped_name = std::string();
-    escape(name, escaped_name);
-    auto query = std::string("SHOW TABLES IN " + m_database + " LIKE " +
-      escaped_name);
+    auto query = std::string("SELECT 1 FROM information_schema.tables "
+      "WHERE table_schema = DATABASE() AND table_name = ");
+    escape(name, query);
+    query += " LIMIT 1";
     auto result = ::mysql_query(m_handle, query.c_str());
     if(result != 0) {
       throw ExecuteException(::mysql_error(m_handle));
