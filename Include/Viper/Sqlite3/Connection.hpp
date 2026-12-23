@@ -1,5 +1,6 @@
 #ifndef VIPER_SQLITE3_CONNECTION_HPP
 #define VIPER_SQLITE3_CONNECTION_HPP
+#include <memory>
 #include <string>
 #include <sqlite3.h>
 #include "Viper/CommitStatement.hpp"
@@ -110,12 +111,16 @@ namespace Viper::Sqlite3 {
       void close();
 
     private:
+      using Statement =
+        std::unique_ptr<::sqlite3_stmt, decltype(&::sqlite3_finalize)>;
       std::string m_path;
       ::sqlite3* m_handle;
       int m_transaction_count;
 
       Connection(const Connection&) = delete;
       Connection& operator =(const Connection&) = delete;
+      Statement prepare(const std::string& query);
+      bool step(::sqlite3_stmt* statement);
   };
 
   inline Connection::Connection(std::string path)
@@ -138,16 +143,8 @@ namespace Viper::Sqlite3 {
   inline bool Connection::has_table(std::string_view name) {
     auto escaped_name = std::string();
     escape(name, escaped_name);
-    auto query = "PRAGMA table_info(" + escaped_name + ");";
-    auto statement = static_cast<::sqlite3_stmt*>(nullptr);
-    auto result = ::sqlite3_prepare_v2(m_handle, query.c_str(), -1, &statement,
-      nullptr);
-    if(result != SQLITE_OK) {
-      throw ExecuteException(::sqlite3_errmsg(m_handle));
-    }
-    auto has_table = ((result = ::sqlite3_step(statement)) == SQLITE_ROW);
-    ::sqlite3_finalize(statement);
-    return has_table;
+    auto statement = prepare("PRAGMA table_info(" + escaped_name + ");");
+    return step(statement.get());
   }
 
   inline void Connection::execute(std::string_view s) {
@@ -231,16 +228,11 @@ namespace Viper::Sqlite3 {
     if(query.empty()) {
       return;
     }
-    auto statement = static_cast<::sqlite3_stmt*>(nullptr);
-    auto result = ::sqlite3_prepare_v2(m_handle, query.c_str(), -1, &statement,
-      nullptr);
-    if(result != SQLITE_OK) {
-      throw ExecuteException(::sqlite3_errmsg(m_handle));
-    }
+    auto statement = prepare(query);
     auto destination = s.get_first();
     std::vector<RawColumn> columns;
     columns.reserve(s.get_row().get_columns().size());
-    while((result = ::sqlite3_step(statement)) == SQLITE_ROW) {
+    while(step(statement.get())) {
       columns.clear();
       for(auto i = 0; i != static_cast<int>(s.get_row().get_columns().size());
           ++i) {
@@ -263,7 +255,7 @@ namespace Viper::Sqlite3 {
           }
         };
         TypeVisitor visitor;
-        visitor.m_statement = statement;
+        visitor.m_statement = statement.get();
         visitor.m_index = i;
         visitor.m_columns = &columns;
         auto& column = s.get_row().get_columns()[i];
@@ -274,7 +266,6 @@ namespace Viper::Sqlite3 {
       *destination = std::move(value);
       ++destination;
     }
-    ::sqlite3_finalize(statement);
   }
 
   inline void Connection::execute(const StartTransactionStatement& statement) {
@@ -322,6 +313,26 @@ namespace Viper::Sqlite3 {
     }
     ::sqlite3_close(m_handle);
     m_handle = nullptr;
+  }
+
+  inline Connection::Statement Connection::prepare(const std::string& query) {
+    auto statement = static_cast<::sqlite3_stmt*>(nullptr);
+    auto result = ::sqlite3_prepare_v2(
+      m_handle, query.c_str(), -1, &statement, nullptr);
+    if(result != SQLITE_OK) {
+      throw ExecuteException(::sqlite3_errmsg(m_handle));
+    }
+    return Statement(statement, &::sqlite3_finalize);
+  }
+
+  inline bool Connection::step(::sqlite3_stmt* statement) {
+    auto result = ::sqlite3_step(statement);
+    if(result == SQLITE_ROW) {
+      return true;
+    } else if(result == SQLITE_DONE) {
+      return false;
+    }
+    throw ExecuteException(::sqlite3_errmsg(m_handle));
   }
 }
 
